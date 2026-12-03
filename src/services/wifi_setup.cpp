@@ -121,8 +121,10 @@ void resetWifiCredentials() {
 }
 
 void prepareSta() {
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
   WiFi.mode(WIFI_STA);
+  // ESP32-C3 Super Mini: its antenna is badly matched and full power often stops it from
+  // joining, worst of all right next to the access point (a phone hotspot). Must follow mode().
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
   WiFi.setSleep(WIFI_PS_NONE);
   WiFi.setAutoReconnect(true);
 }

@@ -162,6 +162,9 @@ struct JoinResult {
 // working device out of its old network.
 JoinResult tryJoin(const char* ssid, const char* pass) {
   ensureStaEnabled();
+  // Same low power as the normal connect (wifi_setup.cpp): the Super Mini often cannot
+  // join at full power, especially close to the access point.
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
 
   wifi_config_t previous = {};
   const bool have_previous =
@@ -174,6 +177,7 @@ JoinResult tryJoin(const char* ssid, const char* pass) {
   WiFi.disconnect(false, false);
   delay(100);
   WiFi.begin(ssid, pass);
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);  // begin() can reset it on some core versions
 
   const unsigned long started = millis();
   wl_status_t status = WL_IDLE_STATUS;
