@@ -1249,7 +1249,7 @@
     }
 
     // 2) Lakes: largest first, as many as fit in their share of the budget.
-    const LAKE_PTS = 900;
+    const LAKE_PTS = 900, MAX_LAKES = 64;
     const lakes = [];
     let lakePts = 0;
     if (withWater && withLakes) {   // only firmware that reports "lakes" draws them
@@ -1263,6 +1263,7 @@
       }
       cand.sort((a, b) => b.area - a.area);
       for (const c of cand) {
+        if (lakes.length >= MAX_LAKES) break;   // the device fills at most 64 lake rings
         let s = simplify(c.pts.concat([c.pts[0]]), Math.max(tol, 0.03)).slice(0, -1);
         if (s.length < 3) continue;
         if (lakePts + s.length > LAKE_PTS) continue;
