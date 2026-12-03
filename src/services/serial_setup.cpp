@@ -97,6 +97,7 @@ void sendHello() {
   doc["weather"] = services::weather::enabled();
   doc["map"] = static_cast<uint32_t>(services::map::size());
   doc["mapv"] = services::map::kBlobVersion;
+  doc["lakes"] = services::map::kLakes;
   sendReply("HELLO", doc);
 }
 

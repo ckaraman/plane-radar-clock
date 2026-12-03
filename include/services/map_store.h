@@ -13,13 +13,17 @@ namespace services::map {
  * and in RAM while running. Blob format (little endian):
  *   'P' 'M' version(1 or 2) flags(0)
  *   int32 center_lat_e7, int32 center_lon_e7, uint16 polyline_count
- *   per polyline: uint8 type (0 coast, 1 road, 2 water ring), uint16 n, n * (int16 x, int16 y)
+ *   per polyline: uint8 type (0 coast, 1 road, 2 sea ring, 3 lake ring), uint16 n, n * (int16 x, int16 y)
  *   Type 2 rings are closed implicitly and filled even-odd (version 2).
+ *   Type 3 rings (lakes, reservoirs) are closed implicitly, filled even-odd among themselves
+ *   in the sea color and outlined in the coast color. Firmware without lake support skips them.
  *   x/y are east/north offsets from the center in units of 10 m.
  */
 constexpr size_t kMaxBytes = 32000;
 /** Newest blob version this firmware understands (reported as "mapv" in HELLO). */
 constexpr uint8_t kBlobVersion = 2;
+/** This firmware draws type 3 (lake) rings; reported as "lakes" in HELLO. */
+constexpr bool kLakes = true;
 constexpr size_t kHeaderBytes = 14;
 
 /** Load the stored map (if any) into RAM. Call once at boot. */

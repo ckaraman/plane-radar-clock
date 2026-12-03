@@ -58,7 +58,55 @@ int32_t rdI32(const uint8_t* p) {
   return v;
 }
 
-// Even-odd scanline fill of all type-2 rings into the 1-bit mask.
+struct Ring {
+  const uint8_t* pts;
+  uint16_t n;
+};
+
+// Even-odd scanline fill of one set of rings, OR-ed into row y of the mask.
+void fillRow(const Ring* rings, int ring_count, int y, float ox, float oy, float scale) {
+  const float yc = static_cast<float>(y) + 0.5f;
+  float cross[kMaxCross];
+  int nc = 0;
+  for (int r = 0; r < ring_count; ++r) {
+    const Ring& ring = rings[r];
+    float px = ox + static_cast<float>(rdI16(ring.pts + (ring.n - 1) * 4)) * scale;
+    float py = oy - static_cast<float>(rdI16(ring.pts + (ring.n - 1) * 4 + 2)) * scale;
+    for (uint16_t p = 0; p < ring.n; ++p) {
+      const float x = ox + static_cast<float>(rdI16(ring.pts + p * 4)) * scale;
+      const float yy = oy - static_cast<float>(rdI16(ring.pts + p * 4 + 2)) * scale;
+      if ((py <= yc && yy > yc) || (yy <= yc && py > yc)) {
+        const float cx = px + (yc - py) * (x - px) / (yy - py);
+        if (nc < kMaxCross) {
+          int j = nc++;
+          while (j > 0 && cross[j - 1] > cx) {  // keep sorted
+            cross[j] = cross[j - 1];
+            --j;
+          }
+          cross[j] = cx;
+        }
+      }
+      px = x;
+      py = yy;
+    }
+  }
+  uint8_t* row = s_mask + static_cast<size_t>(y) * kMaskStride;
+  for (int c = 0; c + 1 < nc; c += 2) {
+    int x0 = static_cast<int>(ceilf(cross[c] - 0.5f));
+    int x1 = static_cast<int>(ceilf(cross[c + 1] - 0.5f)) - 1;  // inclusive
+    if (x0 < 0) x0 = 0;
+    if (x1 > radar::kSize - 1) x1 = radar::kSize - 1;
+    for (int x = x0; x <= x1; ++x) {
+      row[x >> 3] |= static_cast<uint8_t>(1u << (x & 7));
+    }
+    if (x1 >= x0) {
+      s_mask_any = true;
+    }
+  }
+}
+
+// Sea (type 2) and lakes (type 3) into the 1-bit mask. Each set is filled even-odd on its
+// own and the two are OR-ed, so a lake touching the sea never cuts a hole into it.
 void rebuildMask(const uint8_t* blob, size_t size, uint16_t count, float ox, float oy,
                  float scale) {
   s_key_gen = services::map::generation();
@@ -68,13 +116,11 @@ void rebuildMask(const uint8_t* blob, size_t size, uint16_t count, float ox, flo
   s_mask_any = false;
 
   // Index the rings first so every scanline can walk them without re-parsing.
-  struct Ring {
-    const uint8_t* pts;
-    uint16_t n;
-  };
   constexpr int kMaxRings = 64;
-  Ring rings[kMaxRings];
-  int ring_count = 0;
+  Ring sea[kMaxRings];
+  Ring lakes[kMaxRings];
+  int sea_count = 0;
+  int lake_count = 0;
   size_t i = services::map::kHeaderBytes;
   for (uint16_t k = 0; k < count; ++k) {
     if (i + 3 > size) {
@@ -86,12 +132,14 @@ void rebuildMask(const uint8_t* blob, size_t size, uint16_t count, float ox, flo
     if (i + static_cast<size_t>(n) * 4 > size) {
       break;
     }
-    if (type == 2 && n >= 3 && ring_count < kMaxRings) {
-      rings[ring_count++] = {blob + i, n};
+    if (type == 2 && n >= 3 && sea_count < kMaxRings) {
+      sea[sea_count++] = {blob + i, n};
+    } else if (type == 3 && n >= 3 && lake_count < kMaxRings) {
+      lakes[lake_count++] = {blob + i, n};
     }
     i += static_cast<size_t>(n) * 4;
   }
-  if (ring_count == 0) {
+  if (sea_count == 0 && lake_count == 0) {
     return;
   }
   if (s_mask == nullptr) {
@@ -103,43 +151,11 @@ void rebuildMask(const uint8_t* blob, size_t size, uint16_t count, float ox, flo
   memset(s_mask, 0, kMaskBytes);
 
   for (int y = 0; y < radar::kSize; ++y) {
-    const float yc = static_cast<float>(y) + 0.5f;
-    float cross[kMaxCross];
-    int nc = 0;
-    for (int r = 0; r < ring_count; ++r) {
-      const Ring& ring = rings[r];
-      float px = ox + static_cast<float>(rdI16(ring.pts + (ring.n - 1) * 4)) * scale;
-      float py = oy - static_cast<float>(rdI16(ring.pts + (ring.n - 1) * 4 + 2)) * scale;
-      for (uint16_t p = 0; p < ring.n; ++p) {
-        const float x = ox + static_cast<float>(rdI16(ring.pts + p * 4)) * scale;
-        const float yy = oy - static_cast<float>(rdI16(ring.pts + p * 4 + 2)) * scale;
-        if ((py <= yc && yy > yc) || (yy <= yc && py > yc)) {
-          const float cx = px + (yc - py) * (x - px) / (yy - py);
-          if (nc < kMaxCross) {
-            int j = nc++;
-            while (j > 0 && cross[j - 1] > cx) {  // keep sorted
-              cross[j] = cross[j - 1];
-              --j;
-            }
-            cross[j] = cx;
-          }
-        }
-        px = x;
-        py = yy;
-      }
+    if (sea_count > 0) {
+      fillRow(sea, sea_count, y, ox, oy, scale);
     }
-    uint8_t* row = s_mask + static_cast<size_t>(y) * kMaskStride;
-    for (int c = 0; c + 1 < nc; c += 2) {
-      int x0 = static_cast<int>(ceilf(cross[c] - 0.5f));
-      int x1 = static_cast<int>(ceilf(cross[c + 1] - 0.5f)) - 1;  // inclusive
-      if (x0 < 0) x0 = 0;
-      if (x1 > radar::kSize - 1) x1 = radar::kSize - 1;
-      for (int x = x0; x <= x1; ++x) {
-        row[x >> 3] |= static_cast<uint8_t>(1u << (x & 7));
-      }
-      if (x1 >= x0) {
-        s_mask_any = true;
-      }
+    if (lake_count > 0) {
+      fillRow(lakes, lake_count, y, ox, oy, scale);
     }
   }
 }
@@ -226,11 +242,12 @@ void draw(lgfx::LGFXBase& gfx) {
     if (i + static_cast<size_t>(n) * 4 > size) {
       return;
     }
-    if (type > 1) {  // sea rings are drawn through the mask above
+    if (type == 2 || type > 3) {  // sea rings are drawn through the mask above
       i += static_cast<size_t>(n) * 4;
       continue;
     }
-    const uint16_t color = type == 0 ? coast : road;
+    const uint16_t color = type == 1 ? road : coast;  // coast lines and lake shores
+    const bool closed = type == 3;
 
     float px = 0.0f;
     float py = 0.0f;
@@ -249,6 +266,16 @@ void draw(lgfx::LGFXBase& gfx) {
       }
       px = x;
       py = y;
+    }
+    if (closed && n >= 3) {  // lake shore: back to the first point
+      const float x = ox + static_cast<float>(rdI16(blob + i)) * scale;
+      const float y = oy - static_cast<float>(rdI16(blob + i + 2)) * scale;
+      const bool off_screen = (x < kLo && px < kLo) || (x > kHi && px > kHi) ||
+                              (y < kLo && py < kLo) || (y > kHi && py > kHi);
+      if (!off_screen) {
+        gfx.drawLine(static_cast<int32_t>(lroundf(px)), static_cast<int32_t>(lroundf(py)),
+                     static_cast<int32_t>(lroundf(x)), static_cast<int32_t>(lroundf(y)), coast);
+      }
     }
     i += static_cast<size_t>(n) * 4;
   }
