@@ -247,34 +247,28 @@ void draw(lgfx::LGFXBase& gfx) {
       continue;
     }
     const uint16_t color = type == 1 ? road : coast;  // coast lines and lake shores
-    const bool closed = type == 3;
+    const bool lake = type == 3;
 
-    float px = 0.0f;
-    float py = 0.0f;
-    for (uint16_t p = 0; p < n; ++p) {
-      const uint8_t* q = blob + i + static_cast<size_t>(p) * 4;
-      const float x = ox + static_cast<float>(rdI16(q)) * scale;
-      const float y = oy - static_cast<float>(rdI16(q + 2)) * scale;
-      if (p > 0) {
-        const bool off_screen = (x < kLo && px < kLo) || (x > kHi && px > kHi) ||
-                                (y < kLo && py < kLo) || (y > kHi && py > kHi);
-        if (!off_screen) {
-          gfx.drawLine(static_cast<int32_t>(lroundf(px)), static_cast<int32_t>(lroundf(py)),
-                       static_cast<int32_t>(lroundf(x)), static_cast<int32_t>(lroundf(y)),
-                       color);
-        }
+    // Lakes arrive cut into map tiles (and at the download box). Those cut edges run exactly
+    // east-west or north-south, so on a lake shore such edges are left out: only the real
+    // shore is outlined. The fill above is not affected.
+    const uint16_t segs = lake && n >= 3 ? n : static_cast<uint16_t>(n > 0 ? n - 1 : 0);
+    for (uint16_t p = 0; p < segs; ++p) {
+      const uint8_t* qa = blob + i + static_cast<size_t>(p) * 4;
+      const uint8_t* qb = blob + i + static_cast<size_t>((p + 1) % n) * 4;
+      const int16_t ax = rdI16(qa), ay = rdI16(qa + 2), bx = rdI16(qb), by = rdI16(qb + 2);
+      if (lake && (ax == bx || ay == by)) {
+        continue;
       }
-      px = x;
-      py = y;
-    }
-    if (closed && n >= 3) {  // lake shore: back to the first point
-      const float x = ox + static_cast<float>(rdI16(blob + i)) * scale;
-      const float y = oy - static_cast<float>(rdI16(blob + i + 2)) * scale;
-      const bool off_screen = (x < kLo && px < kLo) || (x > kHi && px > kHi) ||
-                              (y < kLo && py < kLo) || (y > kHi && py > kHi);
+      const float x0 = ox + static_cast<float>(ax) * scale;
+      const float y0 = oy - static_cast<float>(ay) * scale;
+      const float x1 = ox + static_cast<float>(bx) * scale;
+      const float y1 = oy - static_cast<float>(by) * scale;
+      const bool off_screen = (x0 < kLo && x1 < kLo) || (x0 > kHi && x1 > kHi) ||
+                              (y0 < kLo && y1 < kLo) || (y0 > kHi && y1 > kHi);
       if (!off_screen) {
-        gfx.drawLine(static_cast<int32_t>(lroundf(px)), static_cast<int32_t>(lroundf(py)),
-                     static_cast<int32_t>(lroundf(x)), static_cast<int32_t>(lroundf(y)), coast);
+        gfx.drawLine(static_cast<int32_t>(lroundf(x0)), static_cast<int32_t>(lroundf(y0)),
+                     static_cast<int32_t>(lroundf(x1)), static_cast<int32_t>(lroundf(y1)), color);
       }
     }
     i += static_cast<size_t>(n) * 4;
