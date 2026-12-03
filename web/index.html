@@ -253,7 +253,21 @@
 
   // ---------------------------------------------------------------- serial
   async function openPort(port) {
-    await port.open({ baudRate: 115200, bufferSize: 16384 });
+    // Windows often refuses the first open right after the port is picked (the driver is still
+    // busy with it), and a second try a moment later works. So retry a few times before giving up.
+    for (let i = 0; ; i++) {
+      try {
+        await port.open({ baudRate: 115200, bufferSize: 16384 });
+        break;
+      } catch (e) {
+        if (e && e.name === 'InvalidStateError') {          // still open from an earlier try: close and reopen
+          try { await port.close(); } catch (_) { /* not ours */ }
+        }
+        if (i >= 5) throw e;
+        note('Port açılamadı, tekrar deneniyor (' + (i + 1) + '/5): ' + (e && e.message ? e.message : e));
+        await sleep(400 + i * 300);
+      }
+    }
     // Do not touch DTR/RTS: on this chip they can reset it, and a plain open works like a serial terminal.
     state.port = port;
     startReading(port);
